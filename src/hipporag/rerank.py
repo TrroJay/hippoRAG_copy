@@ -90,12 +90,13 @@ class DSPyFilter:
         messages.append({"role": "user", "content": self.one_input_template.format(question=question, fact_before_filter=fact_before_filter)})
         # call openai
 
-        self.default_gen_kwargs['max_completion_tokens'] = 512
+        gen_kwargs = dict(self.default_gen_kwargs)
+        gen_kwargs['max_completion_tokens'] = 512
 
         response = self.llm_infer_fn(
             messages=messages,
             model=self.model_name,
-            **self.default_gen_kwargs
+            **gen_kwargs
         )
 
         if len(response) > 1:

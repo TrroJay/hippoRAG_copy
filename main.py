@@ -78,6 +78,8 @@ def main():
     parser.add_argument('--openie_mode', choices=['online', 'offline'], default='online',
                         help="OpenIE mode, offline denotes using VLLM offline batch mode for indexing, while online denotes")
     parser.add_argument('--save_dir', type=str, default='outputs', help='Save directory')
+    parser.add_argument('--llm_parallel_workers', type=int, default=8,
+                        help='Maximum number of parallel LLM API calls for retrieval reranking and QA.')
     args = parser.parse_args()
 
     dataset_name = args.dataset
@@ -124,6 +126,7 @@ def main():
         qa_top_k=5,
         graph_type="facts_and_sim_passage_node_unidirectional",
         embedding_batch_size=8,
+        llm_parallel_workers=args.llm_parallel_workers,
         max_new_tokens=None,
         corpus_len=len(corpus),
         openie_mode=args.openie_mode

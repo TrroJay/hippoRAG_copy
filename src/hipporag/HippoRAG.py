@@ -404,15 +404,32 @@ class HippoRAG:
 
         self.get_query_embeddings(queries)
 
+        logger.info("Scoring facts for retrieval.")
+        query_fact_scores_list = [self.get_fact_scores(query) for query in tqdm(queries, desc="Scoring facts")]
+
+        def _rerank_one(args):
+            query, query_fact_scores = args
+            return self.rerank_facts(query, query_fact_scores)
+
+        rerank_start = time.time()
+        rerank_workers = max(1, min(int(getattr(self.global_config, "llm_parallel_workers", 1) or 1), len(queries)))
+        logger.info(f"Reranking facts with {rerank_workers} parallel LLM workers.")
+        if rerank_workers == 1:
+            rerank_results = [_rerank_one(args) for args in tqdm(zip(queries, query_fact_scores_list), desc="Reranking facts", total=len(queries))]
+        else:
+            with ThreadPoolExecutor(max_workers=rerank_workers) as executor:
+                rerank_results = list(tqdm(
+                    executor.map(_rerank_one, zip(queries, query_fact_scores_list)),
+                    desc="Reranking facts",
+                    total=len(queries)
+                ))
+        rerank_end = time.time()
+        self.rerank_time += rerank_end - rerank_start
+
         retrieval_results = []
 
-        for q_idx, query in tqdm(enumerate(queries), desc="Retrieving", total=len(queries)):
-            rerank_start = time.time()
-            query_fact_scores = self.get_fact_scores(query)
-            top_k_fact_indices, top_k_facts, rerank_log = self.rerank_facts(query, query_fact_scores)
-            rerank_end = time.time()
-
-            self.rerank_time += rerank_end - rerank_start
+        for query, query_fact_scores, rerank_result in tqdm(zip(queries, query_fact_scores_list, rerank_results), desc="Retrieving", total=len(queries)):
+            top_k_fact_indices, top_k_facts, rerank_log = rerank_result
 
             if len(top_k_facts) == 0:
                 logger.info('No facts found after reranking, return DPR results')
@@ -706,7 +723,27 @@ class HippoRAG:
             all_qa_messages.append(
                 self.prompt_template_manager.render(name=f'rag_qa_{prompt_dataset_name}', prompt_user=prompt_user))
 
-        all_qa_results = [self.llm_model.infer(qa_messages) for qa_messages in tqdm(all_qa_messages, desc="QA Reading")]
+        def _qa_infer(qa_messages):
+            try:
+                return self.llm_model.infer(qa_messages)
+            except Exception as e:
+                logger.warning(f"QA inference failed, using empty answer: {str(e)}")
+                return "", {}, False
+
+        if len(all_qa_messages) == 0:
+            return [], [], []
+
+        qa_workers = max(1, min(int(getattr(self.global_config, "llm_parallel_workers", 1) or 1), len(all_qa_messages)))
+        logger.info(f"Running QA with {qa_workers} parallel LLM workers.")
+        if qa_workers == 1:
+            all_qa_results = [_qa_infer(qa_messages) for qa_messages in tqdm(all_qa_messages, desc="QA Reading")]
+        else:
+            with ThreadPoolExecutor(max_workers=qa_workers) as executor:
+                all_qa_results = list(tqdm(
+                    executor.map(_qa_infer, all_qa_messages),
+                    desc="QA Reading",
+                    total=len(all_qa_messages)
+                ))
 
         all_response_message, all_metadata, all_cache_hit = zip(*all_qa_results)
         all_response_message, all_metadata = list(all_response_message), list(all_metadata)

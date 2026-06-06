@@ -61,6 +61,10 @@ class BaseConfig:
         default=5,
         metadata={"help": "Max number of retry attempts for an asynchronous API calling."}
     )
+    llm_parallel_workers: int = field(
+        default=8,
+        metadata={"help": "Maximum number of parallel LLM API calls for retrieval reranking and QA."}
+    )
     # Storage specific attributes
     force_openie_from_scratch: bool = field(
         default=False,
